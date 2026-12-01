@@ -56,15 +56,50 @@ class BM25:
         # BM25+ style idf that never goes negative
         self.idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in df.items()}
 
-    def scores(self, query: list[str]) -> list[float]:
-        """BM25 score of every document for the query tokens.
 
-        score(D, Q) = sum over q in Q of  idf(q) * tf(q,D) * (k1 + 1)
-                                         / (tf(q,D) + k1 * (1 - b + b * |D| / avgdl))
-        Tokens missing from the vocabulary contribute 0.
-        """
-        # Part 2 — TODO: implement the BM25 formula above
-        raise NotImplementedError("TODO(Part 2): implement the BM25 formula above")
+    def scores(self, query: list[str]) -> list[float]:
+        """BM25 score of every document for the query tokens."""
+        scores = []
+
+        # Tránh chia cho 0 nếu corpus không có nội dung
+        avgdl = self.avgdl if self.avgdl > 0 else 1.0
+
+        for doc_idx, tf in enumerate(self.tf):
+            score = 0.0
+            doc_len = self.len[doc_idx]
+
+            # Thành phần chuẩn hóa độ dài tài liệu
+            norm = self.k1 * (
+                1 - self.b + self.b * doc_len / avgdl
+            )
+
+            # Tính điểm cho từng từ khóa trong query
+            for term in query:
+
+                # IDF của từ khóa
+                idf = self.idf.get(term, 0.0)
+
+                # TF của từ khóa trong tài liệu
+                freq = tf.get(term, 0)
+
+                # Không có từ khóa thì bỏ qua
+                if freq == 0 or idf == 0:
+                    continue
+
+                # Công thức BM25
+                denominator = freq + norm
+
+                score += (
+                    idf
+                    * freq
+                    * (self.k1 + 1)
+                    / denominator
+                )
+
+            scores.append(score)
+
+        return scores
+
 
     def top(self, query: list[str], k: int) -> list[tuple[int, float]]:
         s = self.scores(query)
@@ -72,13 +107,36 @@ class BM25:
         return [(i, s[i]) for i in ranked[:k] if s[i] > 0]
 
 
-def rrf(rankings: list[list[int]], k: int = 60) -> list[tuple[int, float]]:
-    """Reciprocal Rank Fusion of several ranked id lists (best first).
 
-    Returns [(id, fused_score)] sorted by score, highest first. Rank starts at 1.
-    """
-    # Part 2 — TODO: sum 1/(k+rank) over the lists
-    raise NotImplementedError("TODO(Part 2): sum 1/(k+rank) over the lists")
+def rrf(rankings: list[list[int]], k: int = 60) -> list[tuple[int, float]]:
+    """Reciprocal Rank Fusion of several ranked id lists."""
+
+    scores = Counter()
+
+    # Duyệt qua từng danh sách ranking
+    for ranking in rankings:
+
+        # Tránh tính trùng một document trong cùng ranking
+        seen = set()
+
+        # Rank bắt đầu từ 1
+        for rank, doc_id in enumerate(ranking, start=1):
+
+            if doc_id in seen:
+                continue
+
+            seen.add(doc_id)
+
+            # Công thức Reciprocal Rank Fusion
+            scores[doc_id] += 1.0 / (k + rank)
+
+    # Sắp xếp theo điểm giảm dần
+    return sorted(
+        scores.items(),
+        key=lambda item: item[1],
+        reverse=True
+    )
+
 
 
 # ------------------------------------------------------------------ embeddings (optional)
@@ -124,9 +182,11 @@ class Retriever:
 
 
 @lru_cache(maxsize=4)
-def get_retriever(strategy: str = "heading") -> Retriever:
+def get_retriever(
+    strategy: str = "heading", *, use_embeddings: bool | None = None
+) -> Retriever:
     from .chunking import build_chunks
-    return Retriever(build_chunks(strategy))
+    return Retriever(build_chunks(strategy), use_embeddings=use_embeddings)
 
 
 if __name__ == "__main__":
